@@ -6,6 +6,7 @@ const COMMANDS: &[&str] = &[
     "overlay_max_height",
     "set_overlay_pinned",
     "remember_overlay_position",
+    "overlay_drag",
     "fit_overlay_height",
     "overlay_ready",
     "show_labels",

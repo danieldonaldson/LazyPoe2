@@ -1,13 +1,20 @@
 mod backup;
+#[cfg(windows)]
 mod chat_command;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::{chat_command, item_copy, ocr, win};
 mod crash;
 mod debug;
 mod diagnostics;
 mod hot_corner;
 mod hotkeys;
+#[cfg(windows)]
 mod item_copy;
 mod labels;
 mod log;
+#[cfg(windows)]
 mod ocr;
 mod overlay;
 mod prices;
@@ -16,6 +23,7 @@ mod supporter;
 mod trade;
 mod trade_session;
 mod tray;
+#[cfg(windows)]
 mod win;
 
 use serde::Serialize;
@@ -270,6 +278,7 @@ pub fn run() {
             overlay::overlay_max_height,
             overlay::set_overlay_pinned,
             overlay::remember_overlay_position,
+            overlay::overlay_drag,
             overlay::fit_overlay_height,
             overlay::overlay_ready,
             labels::show_labels,
@@ -314,6 +323,8 @@ pub fn run() {
             log::init(&handle);
             log::line(format!("LazyPoe2 {} started.", handle.package_info().version));
             crash::install(&handle);
+            #[cfg(target_os = "linux")]
+            linux::hypr::install_rules();
             tray::create(app)?;
             // Loaded here unless a window already asked for them (see SettingsState).
             settings::current(&handle);

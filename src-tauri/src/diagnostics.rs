@@ -2,12 +2,15 @@
 //! window, settings and the end of the log; no donor name or code, nothing personal.
 
 use tauri::AppHandle;
+#[cfg(windows)]
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+#[cfg(windows)]
 use windows::core::{HSTRING, w};
 
 use crate::{log, settings, supporter, win};
 
 /// A string value under HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion.
+#[cfg(windows)]
 fn windows_value(name: &str) -> Option<String> {
     let mut buffer = [0u16; 128];
     let mut size = (buffer.len() * 2) as u32;
@@ -30,6 +33,7 @@ fn windows_value(name: &str) -> Option<String> {
     Some(String::from_utf16_lossy(&buffer[..len]))
 }
 
+#[cfg(windows)]
 fn windows_version() -> String {
     let product = windows_value("ProductName").unwrap_or_else(|| "Windows".into());
     let display = windows_value("DisplayVersion").unwrap_or_default();
@@ -41,6 +45,18 @@ fn windows_version() -> String {
         product
     };
     format!("{product} {display} (build {build})")
+}
+
+/// Linux: the distribution, the kernel and Hyprland.
+#[cfg(not(windows))]
+fn windows_version() -> String {
+    let os = std::fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|s| s.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string())))
+        .unwrap_or_else(|| "Linux".into());
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").map(|s| s.trim().to_string()).unwrap_or_default();
+    let hyprland = crate::linux::hypr::version().map(|v| format!(", Hyprland {v}")).unwrap_or_default();
+    format!("{os} (kernel {kernel}{hyprland})")
 }
 
 /// Version, system, game window and settings: the head of both reports.

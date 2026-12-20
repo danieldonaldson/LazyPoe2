@@ -11,8 +11,13 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+#[cfg(windows)]
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_MENU, VK_SHIFT};
+#[cfg(windows)]
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT};
+#[cfg(not(windows))]
+use crate::win::{VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetMessageW, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, SetWindowsHookExW,
     WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_LBUTTONDOWN,
@@ -206,6 +211,7 @@ fn modifiers_match(binding: &Binding) -> bool {
     matches_modifiers(binding, is_key_down(VK_CONTROL), is_key_down(VK_MENU), is_key_down(VK_SHIFT))
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0
         && let Some(app) = HOOK_APP.get()
@@ -271,7 +277,7 @@ pub fn watch_show_window_key(app: AppHandle) {
         }
         // Down: one of the keys (main or alternate) with its modifiers.
         let pressed = bindings.iter().find(|b| {
-            is_key_down(windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(b.vk as u16)) && modifiers_match(b)
+            is_key_down(VIRTUAL_KEY(b.vk as u16)) && modifiers_match(b)
         });
         let down = pressed.is_some();
         if let Some(b) = pressed.filter(|_| !was_down) {
@@ -304,9 +310,11 @@ fn front_window(app: &AppHandle) -> String {
     if overlay::is_focused(app) {
         return "the LazyPoe2 overlay".into();
     }
-    if let Some(main) = app.get_webview_window("main")
-        && main.hwnd().is_ok_and(|h| h.0 as isize == fg)
-    {
+    #[cfg(windows)]
+    let main_in_front = app.get_webview_window("main").is_some_and(|main| main.hwnd().is_ok_and(|h| h.0 as isize == fg));
+    #[cfg(not(windows))]
+    let main_in_front = app.get_webview_window("main").is_some_and(|main| crate::win::window_id(&main) == Some(fg));
+    if main_in_front {
         return "the LazyPoe2 window".into();
     }
     let game = if crate::win::find_game_window().is_some() { "running" } else { "not found" };
@@ -327,9 +335,11 @@ static RELEASED_BY_COPY: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 
 static KEYBOARD_HOOK: AtomicBool = AtomicBool::new(false);
 /// Shortcut keys still held after their action: their key repeats are kept from the game until
 /// they're released (Ctrl let go first, the repeats of D would move the character).
+#[cfg_attr(not(windows), allow(dead_code))]
 static SWALLOW_REPEATS: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
 
 /// Ctrl, Alt, Shift: the keyboard says which side (0xA0–0xA5), the bindings say neither.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn either_side(vk: u32) -> u32 {
     match vk {
         0xA0 | 0xA1 => 0x10,
@@ -339,6 +349,7 @@ fn either_side(vk: u32) -> u32 {
     }
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 && matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
         // SAFETY: for WH_KEYBOARD_LL, lparam points to a KBDLLHOOKSTRUCT.
@@ -390,11 +401,28 @@ pub fn released_by_copy(vk: u16) {
 
 /// Whether the user holds this key down (Ctrl, Alt, Shift: either side), released by the copy or not.
 pub fn key_held(vk: u16) -> bool {
-    is_key_down(windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(vk))
+    is_key_down(VIRTUAL_KEY(vk))
         || RELEASED_BY_COPY[(vk & 0xFF) as usize].load(Ordering::SeqCst)
 }
 
+/// Linux: no low-level hooks. Keyboard shortcuts go through the global-shortcut plugin (X11 key
+/// grabs, which reach LazyPoe2 while the game, an XWayland window, is in front); mouse-button
+/// shortcuts aren't supported yet.
+#[cfg(not(windows))]
+pub fn start_mouse_hook(app: AppHandle) {
+    let current = settings::current(&app);
+    let mouse = [current.shortcuts, current.alt_shortcuts]
+        .iter()
+        .flat_map(|s| [&s.mod_check, &s.mod_check_sticky, &s.trade_search, &s.trade_site, &s.compare, &s.screen_read, &s.show_window])
+        .any(|b| b.is_set() && b.is_mouse());
+    if mouse {
+        crate::log::line("[hotkeys] mouse-button shortcuts aren't supported on Linux: use keyboard keys.");
+    }
+    let _ = HOOK_APP.set(app);
+}
+
 /// Installs the low-level mouse and keyboard hooks on their own thread (they need a message loop).
+#[cfg(windows)]
 pub fn start_mouse_hook(app: AppHandle) {
     let _ = HOOK_APP.set(app);
     std::thread::spawn(|| {
@@ -414,6 +442,7 @@ pub fn start_mouse_hook(app: AppHandle) {
     });
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn mouse_bit(button: &str) -> u32 {
     match button {
         "MouseLeft" => 1, "MouseRight" => 2, "MouseMiddle" => 4,
@@ -422,6 +451,7 @@ fn mouse_bit(button: &str) -> u32 {
 }
 
 /// Arming happens only in the physical down hook, never in a delayed action worker.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn arm_press(slot: &AtomicBool, matched: bool) -> bool {
     matched && !slot.swap(true, Ordering::SeqCst)
 }

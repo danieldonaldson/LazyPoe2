@@ -147,6 +147,44 @@ LazyPoe2 is free, with no ads and no tracking. If it saves you time, you can [**
 
 Never post your e-mail or payment details in a public issue: if your code doesn't arrive, open an issue with only your first name and the date of the donation.
 
+## Linux (Hyprland) fork
+
+This branch (`linux-hyprland`) runs LazyPoe2 on Linux with the Hyprland compositor, with Path of
+Exile 2 running through Steam's Proton.
+
+How the Windows parts are done here (`src-tauri/src/linux/`):
+
+| Windows | Linux |
+|---|---|
+| Window lookup, focus, cursor, monitors | Hyprland IPC socket |
+| Overlay on top without taking focus | Hyprland window rules, installed at startup (`hl.window_rule`) |
+| Moving and sizing the overlay | Hyprland dispatchers (`hl.dsp.window.move/resize`) |
+| Shortcuts (RegisterHotKey) | X11 key grabs through XWayland (the game is an X client) |
+| Key state, sending Ctrl+C (SendInput) | XQueryKeymap, XTest |
+| Clipboard sequence number | XFixes selection-owner events |
+| Screen read (Windows OCR) | `grim` + `tesseract` |
+| Trade login (DPAPI) | A file readable by you only (mode 0600), not encrypted |
+
+Requirements: `hyprland`, `xorg-xwayland`, `grim`, `tesseract` and `tesseract-data-eng`
+(`tesseract-data-fra` for French), plus Rust and Node.js to build. On Arch:
+`webkit2gtk-4.1 libayatana-appindicator`.
+
+Install: `scripts/linux/install.sh` (builds, then installs to `~/.local/bin/lazypoe2` with a
+launcher entry). Run with `LAZYPOE2_DEBUG=1` to print what it does.
+
+Limits:
+
+- The game must run under XWayland, Proton's default. With `PROTON_ENABLE_WAYLAND=1`, the keys
+  can't reach it.
+- Shortcuts only work while the game is in front, since X key grabs only see X windows.
+  "Open the LazyPoe2 window" also only works from the game; use the tray icon otherwise.
+- Mouse-button shortcuts aren't supported yet: use keyboard keys.
+- In-app updates point at the upstream Windows releases, so they can't install. Rebuild from this branch instead.
+
+Testing without the game: `python3 scripts/linux/fake-game.py` opens an X window titled
+"Path of Exile 2" that copies an item when it gets Ctrl+C, and
+`cargo run --example xkey -- alt+v` (in `src-tauri`) presses a shortcut through XTest.
+
 ## Building from source
 
 Needs [Node.js](https://nodejs.org/) and [Rust](https://rustup.rs/).

@@ -49,6 +49,7 @@
     "allow-overlay-keyboard",
     "allow-set-overlay-pinned",
     "allow-remember-overlay-position",
+    "allow-overlay-drag",
     "allow-open-options",
     "allow-open-help",
     "allow-show-labels",

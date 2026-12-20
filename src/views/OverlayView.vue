@@ -198,12 +198,35 @@ function onResize() {
 // "move" cursor only shows while the mouse button is down.
 let dragStart = { x: 0, y: 0, left: 0, top: 0 };
 let dragMoved = false;
+/** Linux (Wayland): a window can't place itself; the compositor moves it by the pointer's offset. */
+const WAYLAND = navigator.userAgent.includes("Linux");
+let grab = { x: 0, y: 0 };
+let dragInFlight = false;
+let pendingDrag: PointerEvent | null = null;
+async function dragOnWayland(e: PointerEvent) {
+  if (dragInFlight) {
+    pendingDrag = e;
+    return;
+  }
+  dragInFlight = true;
+  try {
+    // Relative to the window, which moves: the offset from the grab point is the move left to make.
+    await invoke("overlay_drag", { dx: e.clientX - grab.x, dy: e.clientY - grab.y });
+  } finally {
+    dragInFlight = false;
+  }
+  const next = pendingDrag;
+  pendingDrag = null;
+  if (next && dragging.value) await dragOnWayland(next);
+}
 async function onPointerDown(e: PointerEvent) {
   // Controls keep their own drag (sliders, number boxes, checkboxes…): only the rest moves the window.
   if (e.button !== 0 || (e.target as HTMLElement).closest("button, input, select, textarea, label, a, .rule-click")) return;
   panel.value?.setPointerCapture(e.pointerId);
   dragging.value = true;
   dragMoved = false;
+  grab = { x: e.clientX, y: e.clientY };
+  if (WAYLAND) return;
   const pos = await getCurrentWindow().outerPosition();
   dragStart = { x: e.screenX, y: e.screenY, left: pos.x, top: pos.y };
 }
@@ -211,6 +234,10 @@ let moveFrame = 0;
 function onPointerMove(e: PointerEvent) {
   if (!dragging.value) return;
   dragMoved = true;
+  if (WAYLAND) {
+    void dragOnWayland(e);
+    return;
+  }
   const ratio = window.devicePixelRatio;
   const x = Math.round(dragStart.left + (e.screenX - dragStart.x) * ratio);
   const y = Math.round(dragStart.top + (e.screenY - dragStart.y) * ratio);
@@ -222,7 +249,7 @@ function onPointerUp(e: PointerEvent) {
   dragging.value = false;
   panel.value?.releasePointerCapture(e.pointerId);
   // Remember where the user put it, once the last move has been applied.
-  if (dragMoved) requestAnimationFrame(() => setTimeout(() => invoke("remember_overlay_position"), 50));
+  if (dragMoved) requestAnimationFrame(() => setTimeout(() => invoke("remember_overlay_position"), WAYLAND ? 150 : 50));
 }
 
 function startResize(direction: ResizeDirection) {

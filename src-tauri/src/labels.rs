@@ -7,8 +7,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static SESSION: AtomicU64 = AtomicU64::new(0);
 pub fn begin_session() -> u64 { SESSION.fetch_add(1, Ordering::SeqCst) + 1 }
 pub fn session_current(session: u64) -> bool { SESSION.load(Ordering::SeqCst) == session }
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager};
+#[cfg(windows)]
+use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
+#[cfg(windows)]
 use windows::Win32::Foundation::HWND;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
@@ -55,6 +59,7 @@ struct LabelsEvent {
     names: Vec<String>,
 }
 
+#[cfg(windows)]
 fn hwnd(window: &WebviewWindow) -> Option<HWND> {
     window.hwnd().ok().map(|h| HWND(h.0 as _))
 }
@@ -66,13 +71,24 @@ pub fn show_labels(app: AppHandle, labels: Vec<Label>, watch: Area, names: Vec<S
     let reference = signature(&ocr::capture(win::Rect { left: watch.x, top: watch.y, width: watch.width, height: watch.height })?);
     let window = app.get_webview_window(LABELS).ok_or("labels window missing")?;
     let game = win::game_client_rect().ok_or("no game window")?;
+    #[cfg(windows)]
     window.set_size(PhysicalSize::new(game.width, game.height)).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
     window.set_position(PhysicalPosition::new(game.left, game.top)).map_err(|e| e.to_string())?;
     let relative = labels.into_iter().map(|l| Label { x: l.x - game.left, y: l.y - game.top, ..l }).collect();
     let _ = app.emit_to(LABELS, "labels", LabelsEvent { labels: relative, watch: Some(watch), names });
+    // Linux: the mouse goes through (an empty input region), the window rules keep it on top
+    // and away from the keyboard; Hyprland places it.
+    #[cfg(not(windows))]
+    {
+        let _ = window.set_ignore_cursor_events(true);
+        win::show_at(&window, game.left, game.top, game.width, game.height);
+    }
+    #[cfg(windows)]
     let hwnd = hwnd(&window).ok_or("no labels window handle")?;
     // SAFETY: a live window handle of this app. Click-through (transparent to the mouse) and
     // never activated: the game keeps the focus and every click.
+    #[cfg(windows)]
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let wanted = (WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
@@ -103,10 +119,13 @@ pub fn hide_labels(app: AppHandle) {
     begin_session();
     let _ = app.emit("ocr-cancelled", ());
     if let Some(window) = app.get_webview_window(LABELS) {
+        #[cfg(windows)]
         if let Some(hwnd) = hwnd(&window) {
             // SAFETY: a live window handle of this app.
             let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
         }
+        #[cfg(not(windows))]
+        let _ = window.hide();
         let _ = app.emit_to(LABELS, "labels", LabelsEvent { labels: Vec::new(), watch: None, names: Vec::new() });
         crate::debug::line("[labels] hidden");
     }

@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use tauri::{AppHandle, Manager};
+#[cfg(windows)]
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
+#[cfg(windows)]
 use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
 
 /// Loaded once, kept in memory while the app runs.
@@ -20,6 +22,7 @@ fn path(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|dir| dir.join("trade-login.bin"))
 }
 
+#[cfg(windows)]
 fn protect(data: &[u8], encrypt: bool) -> Option<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
     let mut output = CRYPT_INTEGER_BLOB::default();
@@ -37,6 +40,12 @@ fn protect(data: &[u8], encrypt: bool) -> Option<Vec<u8>> {
     }
 }
 
+/// Linux: no DPAPI. The file is kept readable by this user only (mode 0600, see `replace_file`).
+#[cfg(not(windows))]
+fn protect(data: &[u8], _encrypt: bool) -> Option<Vec<u8>> {
+    Some(data.to_vec())
+}
+
 /// The POESESSID, if the user gave one.
 pub fn get(app: &AppHandle) -> Option<String> {
     let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
@@ -52,11 +61,24 @@ pub fn get(app: &AppHandle) -> Option<String> {
 /// login saved before as it was.
 fn replace_file(file: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp = file.with_extension("bin.tmp");
-    let written = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, file));
+    let written = write_private(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, file));
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     written.map_err(|e| e.to_string())
+}
+
+#[cfg(unix)]
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+    file.write_all(bytes)
+}
+
+#[cfg(not(unix))]
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, bytes)
 }
 
 fn remove_file_if_present(file: &Path) -> Result<(), String> {
@@ -71,7 +93,7 @@ pub(crate) fn store(app: &AppHandle, value: Option<String>) -> Result<(), String
     let file = path(app).ok_or("no settings folder")?;
     match &value {
         Some(id) => {
-            let encrypted = protect(id.as_bytes(), true).ok_or("Windows could not encrypt it")?;
+            let encrypted = protect(id.as_bytes(), true).ok_or("the login could not be encrypted")?;
             if let Some(dir) = file.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
@@ -115,6 +137,7 @@ mod tests {
     use super::{protect, remove_file_if_present, replace_file};
 
     #[test]
+    #[cfg(windows)]
     fn encrypts_for_this_windows_user_only() {
         let secret = b"0123456789abcdef0123456789abcdef";
         let encrypted = protect(secret, true).expect("encrypt");

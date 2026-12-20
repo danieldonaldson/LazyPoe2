@@ -47,6 +47,11 @@ fn anonymize(text: &str) -> String {
 
 /// Appends a line to the recording, when one is on.
 pub fn line(message: impl AsRef<str>) {
+    // LAZYPOE2_DEBUG=1: every debug line on stderr too, without a recording (development).
+    static TO_STDERR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *TO_STDERR.get_or_init(|| std::env::var_os("LAZYPOE2_DEBUG").is_some()) {
+        eprintln!("{}", message.as_ref());
+    }
     if !on() {
         return;
     }
