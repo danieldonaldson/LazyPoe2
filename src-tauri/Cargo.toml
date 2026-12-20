@@ -44,6 +44,10 @@ x11rb = { version = "0.13", features = ["xtest", "xfixes", "xinput"] }
 libc = "0.2"
 
 
+# global-hotkey 0.8.0 left X11 key ungrabs unflushed (a freed key stayed grabbed): patched copy.
+[patch.crates-io]
+global-hotkey = { path = "vendor/global-hotkey" }
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1
