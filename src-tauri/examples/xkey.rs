@@ -3,6 +3,7 @@
 //!
 //!     cargo run --example xkey -- alt+v        # Alt down, V down/up, Alt up
 //!     cargo run --example xkey -- ctrl+c
+//!     cargo run --example xkey -- down alt     # only presses (or `up alt`: only releases)
 
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{self, ConnectionExt as _};
@@ -22,7 +23,12 @@ fn keysym(name: &str) -> u32 {
 }
 
 fn main() {
-    let combo = std::env::args().nth(1).expect("usage: xkey alt+v");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (only, combo) = match args.as_slice() {
+        [mode, key] if mode == "down" || mode == "up" => (Some(mode.clone()), key.clone()),
+        [combo] => (None, combo.clone()),
+        _ => panic!("usage: xkey alt+v | xkey down alt | xkey up alt"),
+    };
     let (conn, screen) = x11rb::connect(None).unwrap();
     let root = conn.setup().roots[screen].root;
     let (min, max) = (conn.setup().min_keycode, conn.setup().max_keycode);
@@ -35,11 +41,15 @@ fn main() {
         conn.flush().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(30));
     };
-    for &k in &keys {
-        fake(xproto::KEY_PRESS_EVENT, k);
+    if only.as_deref() != Some("up") {
+        for &k in &keys {
+            fake(xproto::KEY_PRESS_EVENT, k);
+        }
     }
-    for &k in keys.iter().rev() {
-        fake(xproto::KEY_RELEASE_EVENT, k);
+    if only.as_deref() != Some("down") {
+        for &k in keys.iter().rev() {
+            fake(xproto::KEY_RELEASE_EVENT, k);
+        }
     }
     conn.get_input_focus().unwrap().reply().unwrap();
 }

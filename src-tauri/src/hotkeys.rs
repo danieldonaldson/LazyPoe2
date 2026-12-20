@@ -419,6 +419,16 @@ pub fn start_mouse_hook(app: AppHandle) {
         crate::log::line("[hotkeys] mouse-button shortcuts aren't supported on Linux: use keyboard keys.");
     }
     let _ = HOOK_APP.set(app);
+    // The keys the item copy released (Alt of Alt + V) still count as held until the keyboard
+    // really releases them: X itself believes them up after the copy's key-up.
+    let watching = crate::linux::x11::watch_physical_releases(|keycode| {
+        for (vk, released) in RELEASED_BY_COPY.iter().enumerate() {
+            if released.load(Ordering::SeqCst) && crate::linux::x11::vk_has_keycode(vk as u16, keycode) {
+                released.store(false, Ordering::SeqCst);
+            }
+        }
+    });
+    KEYBOARD_HOOK.store(watching, Ordering::SeqCst);
 }
 
 /// Installs the low-level mouse and keyboard hooks on their own thread (they need a message loop).

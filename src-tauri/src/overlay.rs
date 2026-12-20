@@ -573,7 +573,8 @@ pub fn hide(app: &AppHandle) {
 
 fn watch_cursor(app: AppHandle, generation: u64, anchor: Anchor, scale: f64) {
     let Some(window) = app.get_webview_window(&current_label(&app)) else { return };
-    let overlay = overlay_hwnd(&window).unwrap_or_default();
+    #[cfg_attr(windows, allow(unused_mut))]
+    let mut overlay = overlay_hwnd(&window).unwrap_or_default();
     let game = win::find_game_window().map(|h| h.0 as isize).unwrap_or_default();
     let threshold = CLOSE_DISTANCE * scale;
     let current = settings::current(&app);
@@ -628,6 +629,15 @@ fn watch_cursor(app: AppHandle, generation: u64, anchor: Anchor, scale: f64) {
             origin = cursor_pos();
             was_down = mouse_button_down();
             continue;
+        }
+        // Linux: the overlay maps after this watcher starts; its id is known from then on.
+        #[cfg(not(windows))]
+        if overlay == 0 {
+            overlay = overlay_hwnd(&window).unwrap_or_default();
+            last_rect = win::window_rect(overlay);
+            if overlay == 0 {
+                continue;
+            }
         }
         let fg = foreground();
         if fg != game && fg != overlay {

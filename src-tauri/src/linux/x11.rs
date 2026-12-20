@@ -187,3 +187,48 @@ fn start_clipboard_watch() -> bool {
         }
     }
 }
+
+/// True when this key code is one of the vk's keys (both sides for modifiers).
+pub fn vk_has_keycode(vk: u16, keycode: u8) -> bool {
+    with_x(|x| Some(keysyms(vk).into_iter().any(|s| x.keycodes(s).contains(&keycode)))).unwrap_or(false)
+}
+
+/// Calls `on_release` with the key code of each key the keyboard itself releases (XInput2 raw
+/// events; XTest's own events, LazyPoe2's included, are left out). Only what X sees: while one
+/// of its windows (the game) has the focus. Returns false when it can't watch.
+pub fn watch_physical_releases(on_release: impl Fn(u8) + Send + 'static) -> bool {
+    use x11rb::protocol::xinput::{self, ConnectionExt as _, XIEventMask};
+    let setup = || -> Result<(RustConnection, Vec<u16>), String> {
+        let (conn, screen) = RustConnection::connect(None).map_err(|e| e.to_string())?;
+        let root = conn.setup().roots[screen].root;
+        conn.xinput_xi_query_version(2, 2).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
+        // The XTest devices: their events are injected, not typed.
+        let devices = conn.xinput_xi_query_device(xinput::Device::ALL).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
+        let xtest: Vec<u16> = devices
+            .infos
+            .iter()
+            .filter(|d| String::from_utf8_lossy(&d.name).contains("XTEST"))
+            .map(|d| d.deviceid)
+            .collect();
+        let mask = xinput::EventMask { deviceid: xinput::Device::ALL_MASTER.into(), mask: vec![XIEventMask::RAW_KEY_RELEASE] };
+        conn.xinput_xi_select_events(root, &[mask]).map_err(|e| e.to_string())?;
+        conn.flush().map_err(|e| e.to_string())?;
+        Ok((conn, xtest))
+    };
+    match setup() {
+        Ok((conn, xtest)) => {
+            std::thread::spawn(move || loop {
+                match conn.wait_for_event() {
+                    Ok(Event::XinputRawKeyRelease(e)) if !xtest.contains(&e.sourceid) => on_release(e.detail as u8),
+                    Ok(_) => {}
+                    Err(_) => std::thread::sleep(Duration::from_secs(1)),
+                }
+            });
+            true
+        }
+        Err(e) => {
+            crate::log::line(format!("Key release watch (XInput2) unavailable: {e}"));
+            false
+        }
+    }
+}
